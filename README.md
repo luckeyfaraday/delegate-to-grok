@@ -7,7 +7,8 @@ in a sandboxed workspace; you get a reviewable diff.
 It ships two things:
 
 - **`SKILL.md`** — the operating manual the orchestrating agent reads: when to offload, how to
-  write a self-contained brief, how to launch, and how to verify what came back.
+  split a task into cleanly-scoped subtasks, how to write a self-contained brief, how to launch,
+  and how to verify and reintegrate what came back.
 - **`scripts/run-grok.sh`** — a wrapper around `grok` that makes headless runs safe, loggable,
   and resumable.
 

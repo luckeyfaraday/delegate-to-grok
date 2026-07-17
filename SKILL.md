@@ -20,6 +20,33 @@ explicitly asks to send to Grok.
 Keep it yourself when the task is small (faster to just do it), requires conversation context
 or user judgment mid-flight, is design/architecture work, or touches secrets and credentials.
 
+## Size the offload: one run or several?
+
+Decide this **before** writing any brief. A monolithic brief covering many concerns is the
+main way delegation fails: the worker has to juggle everything at once and requirements at
+the edges get dropped. Delegation works best when each worker gets one bounded concern with
+a clean, self-contained context window.
+
+Split into multiple runs only when the subtasks are:
+
+- **File-disjoint** — no two subtasks edit the same files. If you can't partition the paths
+  cleanly, don't parallelize: run sequentially via resume, or keep it as one brief.
+- **Independently verifiable** — each subtask has its own definition-of-done command that
+  passes without the other subtasks' work in place.
+- **Interface-stable** — any shared API, type, or schema the subtasks touch is already
+  settled. If one subtask *defines* an interface another consumes, run the definer first
+  (or write the interface yourself), then fan out the consumers.
+
+Don't split below the size where brief overhead outweighs the work — "rename in 3 files" is
+one brief, not three. Two to four concurrent workers is the practical ceiling: you review
+every run (step 6), and past that your review becomes the bottleneck and the quality gate
+thins.
+
+Scope each sub-brief to its own slice: only the goal, file paths, and conventions that
+subtask needs — and list the *other* subtasks' territory explicitly under **Out of scope**.
+That keeps each worker's context clean and stops two runs from wandering into the same
+files. Launch mechanics for multiple runs are in step 8.
+
 ## 1. Preflight (once per session)
 
 ```bash
@@ -158,9 +185,27 @@ Note the asymmetry: `-s` *creates* a session and errors if the id already exists
 
 ## 8. Parallel offloads
 
-For independent subtasks, launch multiple runs — but give each its own checkout so sandboxed
-writes never collide (`git worktree add`, or Grok's own `--worktree`). Never point two
-concurrent runs at the same working tree.
+For subtasks that pass the split criteria ("Size the offload" above), launch one run per
+subtask — but give each its own checkout so sandboxed writes never collide (`git worktree add`,
+or Grok's own `--worktree`). Never point two concurrent runs at the same working tree.
+
+```bash
+git -C /path/to/repo worktree add ../repo-auth -b grok/auth
+<skill-dir>/scripts/run-grok.sh -C /path/to/repo-auth -l auth - < /path/to/brief-auth.md
+```
+
+Give each run a distinct `-l` label so run directories stay tellable apart.
+
+**Reintegrate deliberately — don't just merge everything at the end:**
+
+1. Review each run individually first (step 6, per worktree). A bad run is cheapest to
+   reject or resume *before* it's merged.
+2. Merge accepted branches one at a time, dependency order first. After each merge, re-run
+   that subtask's definition of done in the merged tree.
+3. After the last merge, run the **combined** definition of done — full test suite, build,
+   the greps from every brief. Subtasks that each passed alone can still break in
+   integration; this check is yours, no worker ever saw the whole.
+4. `git worktree remove` each checkout once merged or rejected.
 
 ## Failure modes
 
@@ -174,3 +219,4 @@ concurrent runs at the same working tree.
 | `stopReason: MaxTurns` | Hit `--max-turns`; resume to continue or raise the cap |
 | Empty `last_message.txt`, nonzero exit | Read `stderr.log` in the run dir |
 | Result ignores constraints | Brief was ambiguous — resume with explicit corrections, don't relaunch cold |
+| Merge conflicts between parallel runs | The split wasn't file-disjoint — merge one branch, then resume the other run against the merged tree instead of hand-resolving both |
